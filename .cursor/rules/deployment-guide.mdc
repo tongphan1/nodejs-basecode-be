@@ -1,0 +1,257 @@
+---
+alwaysApply: true
+---
+
+
+# Development Rules
+
+This document defines the standards and conventions to follow when developing the Familiar Backend API service.
+
+## 📜 Table of Contents
+
+- [API Design](#-api-design)
+- [Pagination](#-pagination)
+- [Error Handling](#-error-handling)
+- [Response Format](#-response-format)
+- [Code Structure](#-code-structure)
+
+## 🌐 API Design
+
+### RESTful API Naming Conventions
+
+1. **Use nouns for resources, not verbs**
+
+   - ✅ `/api/v1/users`
+   - ❌ `/api/v1/getUsers`
+
+2. **Use plural for collection resources**
+
+   - ✅ `/api/v1/users`
+   - ❌ `/api/v1/user`
+
+3. **Use kebab-case for compound words**
+
+   - ✅ `/api/v1/user-profiles`
+   - ❌ `/api/v1/userProfiles`
+
+4. **Use HTTP methods appropriately**
+
+   | Action | HTTP Method | URL Path    | Description                  |
+   | ------ | ----------- | ----------- | ---------------------------- |
+   | List   | GET         | /users      | Get a list of users          |
+   | Get    | GET         | /users/:id  | Get a specific user          |
+   | Create | POST        | /users      | Create a new user            |
+   | Update | PUT         | /users/:id  | Update all fields of a user  |
+   | Patch  | PATCH       | /users/:id  | Update some fields of a user |
+   | Delete | DELETE      | /users/:id  | Delete a user                |
+
+5. **Use nested resources for relationships**
+
+   - ✅ `/api/v1/users/:userId/posts`
+   - ❌ `/api/v1/posts?userId=:userId`
+
+6. **API Versioning**
+
+   - Always include the API version in the URL: `/api/v1/...`
+
+## 📄 Pagination
+
+### Offset-Based Pagination
+
+The project uses offset-based pagination for collection resources:
+
+#### Request Parameters
+
+| Parameter | Type   | Description                                | Default |
+| --------- | ------ | ------------------------------------------ | ------- |
+| page      | number | Page number (1-based)                      | 1       |
+| limit     | number | Items per page                             | 10      |
+| search    | string | Search term                                | null    |
+| orderBy   | string | Sort field and direction (field,direction) | id,desc |
+
+### Implementation Guidelines
+
+- Set a maximum `limit` (e.g., 100) to protect performance
+- Include pagination metadata in every response
+- Implement filtering in repository's `applyFilters` method
+
+## ❌ Error Handling
+
+### HTTP Status Codes
+
+| Scenario         | Status Code |
+| ---------------- | ----------- |
+| Success          | 200         |
+| Created          | 201         |
+| No Content       | 204         |
+| Bad Request      | 400         |
+| Unauthorized     | 401         |
+| Forbidden        | 403         |
+| Not Found        | 404         |
+| Validation Error | 422         |
+| Server Error     | 500         |
+
+### Error Response Format
+
+```json
+{
+  "success": false,
+  "message": "Human-readable error message",
+  "error": {
+    "code": "ERROR_CODE",
+    "details": [
+      {
+        "field": "field name",
+        "message": "Field-specific error message"
+      }
+    ]
+  }
+}
+```
+
+## ✅ Response Format
+
+### Success (Single Resource)
+
+```json
+{
+  "success": true,
+  "message": "Resource retrieved successfully",
+  "data": {
+    "id": 1,
+    "name": "Example"
+  }
+}
+```
+
+### Success (Paginated List)
+
+```json
+{
+  "success": true,
+  "message": "Resources retrieved successfully",
+  "data": [
+    { "id": 1, "name": "Example 1" },
+    { "id": 2, "name": "Example 2" }
+  ],
+  "pagination": {
+    "total": 50,
+    "page": 1,
+    "limit": 10,
+    "totalPages": 5,
+    "hasNextPage": true,
+    "hasPreviousPage": false
+  }
+}
+```
+
+## 🏗️ Code Structure
+
+The project follows a layered architecture:
+
+```ts
+src/
+  controllers/        # Handle HTTP requests and responses
+  services/           # Business logic
+  core/
+    repositories/     # Database access
+    responses/        # Response formatting
+    types/            # Type definitions
+  routes/             # API route definitions
+  transformers/       # Data transformation
+  middlewares/        # Express middlewares
+  exceptions/         # Error handling
+  infrastructure/     # Configuration and infrastructure
+  workers/            # Background job workers
+  utils/              # Utilities and helpers
+  shared/             # Shared constants and types
+  validation/         # Request validation
+```
+
+### Repository Layer
+
+- Handle database access and pagination
+- Implement filtering with applyFilters method
+- Extend BaseRepository for common operations
+
+```ts
+async applyFilters(params: any): Promise<any> {
+  const filters: any = {};
+  
+  if (params.search) {
+    filters.OR = [
+      { name: { contains: params.search } },
+      { email: { contains: params.search } }
+    ];
+  }
+  
+  return filters;
+}
+
+async paginate(options: PaginationOptions): Promise<PaginatedResult<T>> {
+  const { page = 1, limit = 10, where, orderBy } = options;
+  // Implementation...
+}
+```
+
+### Service Layer
+
+- Business logic resides here
+- Extend BaseService for error handling
+- Use executeOperation method for consistent error handling
+
+```ts
+async getUsers(params: any): Promise<BaseReturn<any>> {
+  return this.executeOperation(async () => {
+    const page = parseInt(params.page as string) || 1;
+    const limit = parseInt(params.limit as string) || 10;
+    const where = await this.repository.applyFilters(params);
+    
+    const results = await this.repository.paginate({
+      page, limit, where, orderBy: params?.orderBy || null
+    });
+    
+    return returnPaginated(
+      paginatedTransform(results, transformUser), 
+      'Users retrieved successfully'
+    );
+  }, 'Failed to retrieve users');
+}
+```
+
+### Controller Layer
+
+- Call service methods
+- Format response using baseResponse
+- Use asyncHandler for error handling
+
+```ts
+const getAllUsers = asyncHandler(async (req, res) => {
+  const result = await userService.getUsers(req.query);
+  baseResponse(res, result);
+});
+```
+
+### Transformers
+
+- Transform data for API responses
+- Handle data structure mapping
+- Support paginated results
+
+```ts
+export const transformUser = (user: User) => ({
+  id: user.id,
+  email: user.email,
+  createdAt: user.createdAt
+});
+
+export const paginatedTransform = <T>(
+  result: PaginatedResult<T>, 
+  transformer: (item: T) => any
+): PaginatedResult<any> => {
+  return {
+    data: result.data.map(transformer),
+    pagination: result.pagination,
+  };
+};
+```

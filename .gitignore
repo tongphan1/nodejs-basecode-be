@@ -1,0 +1,14 @@
+node_modules
+dist/
+build/
+*.tsbuildinfo
+.env
+prisma/.env
+prisma/dev.db
+prisma/migrations/*_init/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.idea

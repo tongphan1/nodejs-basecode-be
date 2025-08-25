@@ -1,0 +1,456 @@
+---
+alwaysApply: false
+---
+# 🔄 Queues and Background Jobs
+
+## ✅ Folder Structure
+
+Job components should be organized in the following structure:
+
+```txt
+src/
+  infrastructure/
+    jobs/
+      job.types.ts                 # All job types and payloads
+      bullmq.adapter.ts            # BullMQ adapter utilities
+      queue-factory.ts             # Queue instances
+      job-executor.ts              # Job execution utilities
+      
+  workers/
+    runners/                       # Worker entry points
+      all-workers.ts               # Run all workers
+      {name}-worker.ts             # Run specific worker (e.g., email-worker.ts)
+      
+    processors/                    # Job processor implementations
+      {name}/                      # Job-specific folder (e.g., email)
+        {name}.handler.ts          # Processing logic
+        {name}.processor.ts        # Configuration
+```
+
+---
+
+## ✅ Job Types Definition
+
+**File:** `src/infrastructure/jobs/job.types.ts`
+
+```ts
+import { Job } from 'bullmq';
+
+// Define job names as constants
+export const JobNames = {
+    SEND_EMAIL: 'send-email',
+    PROCESS_ORDER: 'process-order'
+} as const;
+
+// Type for job names
+export type JobName = typeof JobNames[keyof typeof JobNames];
+
+// Job processor configuration interface
+export interface JobProcessorConfig<T = any> {
+    name: JobName;
+    processor: (job: Job<T>) => Promise<any>;
+    concurrency: number;
+    description?: string;
+}
+
+// Define payload interfaces for each job type
+export interface SendEmailPayload {
+    to: string | string[];
+    subject: string;
+    body: string;
+    attachments?: Array<{ name: string, content: string }>;
+}
+
+export interface ProcessOrderPayload {
+    orderId: string;
+    items: Array<{
+        productId: string;
+        quantity: number;
+    }>;
+}
+```
+
+---
+
+## ✅ Queue Factory
+
+**File:** `src/infrastructure/jobs/queue-factory.ts`
+
+```ts
+import { Queue } from 'bullmq';
+import { createQueue } from './bullmq.adapter';
+import { JobNames } from './job.types';
+
+// Create and export queue instances
+export const emailQueue = createQueue(JobNames.SEND_EMAIL);
+export const orderQueue = createQueue(JobNames.PROCESS_ORDER);
+
+// Map to access queues by name
+const queues: Record<string, Queue> = {
+    [JobNames.SEND_EMAIL]: emailQueue,
+    [JobNames.PROCESS_ORDER]: orderQueue,
+};
+
+// Helper to get queue by name
+export const getQueueByName = (name: string): Queue => {
+    return queues[name];
+};
+```
+
+---
+
+## ✅ Job Handler Implementation
+
+**File:** `src/workers/processors/{name}/{name}.handler.ts`
+
+```ts
+// src/workers/processors/email/email.handler.ts
+import { Job } from 'bullmq';
+import { SendEmailPayload, JobNames } from '../../../infrastructure/jobs/job.types';
+import logger from '../../../utils/logger';
+
+/**
+ * Email job handler - sends email
+ * 
+ * This function contains the actual logic for processing email jobs
+ */
+export const processEmail = async (job: Job<SendEmailPayload>): Promise<any> => {
+    const { to, subject, body, attachments } = job.data;
+    
+    // Log job start
+    logger.info(`[${JobNames.SEND_EMAIL}] Sending email to ${to}`);
+    
+    try {
+        // Update job progress
+        await job.updateProgress(10);
+        
+        // Implementation: Send email using your email service
+        // ...
+        
+        // Update progress
+        await job.updateProgress(100);
+        
+        // Log success
+        logger.info(`[${JobNames.SEND_EMAIL}] Email sent successfully to ${to}`);
+        
+        return { success: true };
+    } catch (error: any) {
+        // Log error
+        logger.error(`[${JobNames.SEND_EMAIL}] Error sending email to ${to}:`, error.message);
+        
+        // Rethrow to trigger job failure
+        throw error;
+    }
+};
+```
+
+---
+
+## ✅ Job Processor Configuration
+
+**File:** `src/workers/processors/{name}/{name}.processor.ts`
+
+```ts
+// src/workers/processors/email/email.processor.ts
+import { JobProcessorConfig, SendEmailPayload, JobNames } from '../../../infrastructure/jobs/job.types';
+import { processEmail } from './email.handler';
+
+/**
+ * Email processor configuration
+ * - name: The job queue name
+ * - processor: The function that processes jobs from the queue
+ * - concurrency: Number of jobs this worker should process in parallel
+ */
+export const emailProcessorConfig: JobProcessorConfig<SendEmailPayload> = {
+    name: JobNames.SEND_EMAIL,
+    processor: processEmail,
+    concurrency: 5,
+    description: 'Sends emails to users'
+};
+
+export default emailProcessorConfig;
+```
+
+---
+
+## ✅ Worker Runner
+
+**File:** `src/workers/runners/{name}-worker.ts`
+
+```ts
+#!/usr/bin/env ts-node
+// src/workers/runners/email-worker.ts
+import { createWorker } from '../../infrastructure/jobs/bullmq.adapter';
+import emailProcessorConfig from '../processors/email/email.processor';
+import logger from '../../utils/logger';
+
+/**
+ * Standalone runner for email worker
+ * 
+ * This file can be run directly to process only email jobs
+ * with specific concurrency settings.
+ * 
+ * Usage:
+ * 1. npm run email-worker
+ * 2. ts-node src/workers/runners/email-worker.ts
+ */
+
+// Get concurrency from environment variable or use default from config
+const concurrency = parseInt(process.env.EMAIL_WORKER_CONCURRENCY || 
+    emailProcessorConfig.concurrency.toString(), 10);
+
+logger.info(`🚀 Starting email worker with concurrency: ${concurrency}`);
+
+// Create email worker with specific concurrency
+const emailWorker = createWorker(
+    emailProcessorConfig.name,
+    emailProcessorConfig.processor,
+    { concurrency }
+);
+
+// Event handlers
+emailWorker.on('completed', job => {
+    logger.info(`✅ Email job ${job.id} completed successfully`);
+});
+
+emailWorker.on('failed', (job, err) => {
+    logger.error(`❌ Email job ${job?.id} failed:`, err.message);
+});
+
+emailWorker.on('progress', (job, progress) => {
+    logger.info(`⏳ Email job ${job.id} progress: ${progress}%`);
+});
+
+logger.info(`🚀 Email worker is running... (${emailProcessorConfig.description})`);
+logger.info('   Press Ctrl+C to stop');
+
+// Handle graceful shutdown
+process.on('SIGINT', async () => {
+    logger.info('Shutting down email worker...');
+    await emailWorker.close();
+    logger.info('Email worker closed.');
+    process.exit(0);
+});
+
+process.on('SIGTERM', async () => {
+    logger.info('Shutting down email worker...');
+    await emailWorker.close();
+    logger.info('Email worker closed.');
+    process.exit(0);
+});
+```
+
+---
+
+## ✅ All Workers Runner
+
+**File:** `src/workers/runners/all-workers.ts`
+
+```ts
+#!/usr/bin/env ts-node
+// src/workers/runners/all-workers.ts
+import { createWorker } from '../../infrastructure/jobs/bullmq.adapter';
+import { JobProcessorConfig } from '../../infrastructure/jobs/job.types';
+import logger from '../../utils/logger';
+
+// Import all processor configs
+import emailProcessorConfig from '../processors/email/email.processor';
+// Import other processor configs as needed
+
+/**
+ * Main worker entry point that starts all registered job processors
+ * 
+ * Usage:
+ * 1. npm run workers
+ * 2. ts-node src/workers/runners/all-workers.ts
+ */
+
+// Register all processor configurations
+const processorConfigs: JobProcessorConfig[] = [
+    emailProcessorConfig,
+    // Add other processor configs here
+];
+
+// Create workers for each job type
+const workers = processorConfigs.map(config => {
+    // Get concurrency from environment or use default from config
+    const envVarName = `${config.name.toUpperCase().replace(/-/g, '_')}_WORKER_CONCURRENCY`;
+    const concurrency = parseInt(process.env[envVarName] || config.concurrency.toString(), 10);
+    
+    logger.info(`🚀 Starting worker for queue "${config.name}" with concurrency ${concurrency}`);
+    
+    const worker = createWorker(config.name, config.processor, {
+        concurrency
+    });
+    
+    // Add event handlers
+    worker.on('completed', (job) => {
+        logger.info(`✅ Job ${config.name}:${job.id} completed successfully`);
+    });
+    
+    worker.on('failed', (job, err) => {
+        logger.error(`❌ Job ${config.name}:${job?.id} failed:`, err.message);
+    });
+    
+    worker.on('progress', (job, progress) => {
+        logger.info(`⏳ Job ${config.name}:${job.id} progress: ${progress}%`);
+    });
+    
+    return worker;
+});
+
+logger.info(`🚀 Started ${workers.length} workers`);
+logger.info('   Press Ctrl+C to stop');
+
+// Handle graceful shutdown
+process.on('SIGINT', async () => {
+    logger.info('Shutting down all workers...');
+    await Promise.all(workers.map(worker => worker.close()));
+    logger.info('All workers closed.');
+    process.exit(0);
+});
+
+process.on('SIGTERM', async () => {
+    logger.info('Shutting down all workers...');
+    await Promise.all(workers.map(worker => worker.close()));
+    logger.info('All workers closed.');
+    process.exit(0);
+});
+```
+
+---
+
+## ✅ BullMQ Adapter
+
+**File:** `src/infrastructure/jobs/bullmq.adapter.ts`
+
+```ts
+import { Queue, Worker, QueueOptions, WorkerOptions, Job } from 'bullmq';
+import { JobName } from './job.types';
+import { redisConnection } from '../config/redis';
+
+// Default options for queues
+const defaultQueueOptions: QueueOptions = {
+    connection: redisConnection,
+    defaultJobOptions: {
+        attempts: 3,
+        backoff: {
+            type: 'exponential',
+            delay: 1000
+        },
+        removeOnComplete: true,
+        removeOnFail: false
+    }
+};
+
+// Default options for workers
+const defaultWorkerOptions: WorkerOptions = {
+    connection: redisConnection,
+    autorun: true,
+    concurrency: 1
+};
+
+/**
+ * Create a BullMQ queue with consistent configuration
+ * 
+ * @param name Queue name
+ * @param options Optional queue options
+ * @returns Configured Queue instance
+ */
+export const createQueue = (name: JobName, options?: QueueOptions): Queue => {
+    return new Queue(name, {
+        ...defaultQueueOptions,
+        ...options
+    });
+};
+
+/**
+ * Create a BullMQ worker with consistent configuration
+ * 
+ * @param name Queue name to process
+ * @param processor Job processor function
+ * @param options Optional worker options
+ * @returns Configured Worker instance
+ */
+export const createWorker = <T>(
+    name: JobName, 
+    processor: (job: Job<T>) => Promise<any>,
+    options?: WorkerOptions
+): Worker<T> => {
+    return new Worker<T>(
+        name, 
+        processor, 
+        {
+            ...defaultWorkerOptions,
+            ...options
+        }
+    );
+};
+```
+
+---
+
+## ✅ Job Options
+
+Use these default job options when adding jobs to a queue:
+
+```ts
+const defaultJobOptions = {
+  attempts: 3,
+  backoff: {
+    type: 'exponential',
+    delay: 1000
+  },
+  removeOnComplete: true,
+  removeOnFail: false,
+  timeout: 5000
+};
+```
+
+---
+
+## 📌 Usage Example
+
+```typescript
+// Adding a job to the email queue
+import { emailQueue } from '../../infrastructure/jobs/queue-factory';
+import { JobNames } from '../../infrastructure/jobs/job.types';
+
+await emailQueue.add(JobNames.SEND_EMAIL, {
+  to: 'user@example.com',
+  subject: 'Welcome to our platform!',
+  body: '<h1>Welcome</h1><p>Thanks for signing up!</p>'
+}, {
+  attempts: 3,
+  removeOnComplete: true
+});
+```
+
+---
+
+## 🚀 Running Workers
+
+### Development
+
+```bash
+# Run all workers
+npm run workers
+
+# Run specific worker
+npm run email-worker
+
+# Run with custom concurrency
+EMAIL_WORKER_CONCURRENCY=10 npm run email-worker
+```
+
+### Production
+
+For production environments:
+
+1. Use PM2:
+
+```bash
+pm2 start dist/workers/runners/all-workers.js --name "all-workers"
+# Or specific workers
+pm2 start dist/workers/runners/email-worker.js --name "email-workers" -i 3
+```

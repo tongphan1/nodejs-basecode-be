@@ -1,0 +1,512 @@
+---
+alwaysApply: false
+---
+# 🌐 RESTful API Development
+
+## ✅ Folder Structure
+
+All RESTful API components should be organized in the following structure:
+
+```txt
+src/
+  controllers/                  # HTTP request handlers
+    {name}.controller.ts
+
+  services/                     # Business logic
+    {name}.service.ts
+
+  core/
+    repositories/               # Data access layer
+      base.repository.ts        # Base repository with common CRUD operations
+      {name}.repository.ts      # Entity-specific repository
+    
+    responses/                  # Response formatting
+      base-return.ts            # Standard response structure
+    
+    types/                      # Type definitions
+      pagination.ts             # Pagination interfaces
+
+  routes/                       # API routes
+    index.ts                    # Route registration
+    {name}.route.ts             # Entity-specific routes
+    
+  transformers/                 # Data transformation
+    paginated.transformer.ts    # Pagination transformer
+    {name}.transformer.ts       # Entity-specific transformer
+    
+  exceptions/                   # Error handling
+    base.exception.ts           # Base exception class
+    error.handler.ts            # Error handling middleware
+
+  validation/                   # Request validation
+    {name}.validation.ts        # Entity-specific validation rules
+```
+
+---
+
+## ✅ Controller Implementation
+
+**File:** `src/controllers/{name}.controller.ts`
+
+Controllers should:
+
+- Handle HTTP requests and responses
+- Use asyncHandler for error handling
+- Call appropriate service methods
+- Return standardized responses using baseResponse
+
+```ts
+import { Request, Response } from 'express';
+import { baseResponse } from '../utils/api-response';
+import { asyncHandler } from '../exceptions';
+import { {name}Service } from '../services/{name}.service';
+
+export const get{Name}s = asyncHandler(async (req: Request, res: Response) => {
+    const result = await {name}Service.get{Name}sWithPagination(req.query);
+    baseResponse(res, result);
+});
+
+export const get{Name}ById = asyncHandler(async (req: Request, res: Response) => {
+    const {name}Id = Number(req.params.id);
+    const data = await {name}Service.get{Name}ById({name}Id);
+    baseResponse(res, data);
+});
+
+export const create{Name} = asyncHandler(async (req: Request, res: Response) => {
+    const data = await {name}Service.create{Name}(req.body);
+    baseResponse(res, data);
+});
+
+export const update{Name} = asyncHandler(async (req: Request, res: Response) => {
+    const {name}Id = Number(req.params.id);
+    const data = await {name}Service.update{Name}({name}Id, req.body);
+    baseResponse(res, data);
+});
+
+export const delete{Name} = asyncHandler(async (req: Request, res: Response) => {
+    const {name}Id = Number(req.params.id);
+    const data = await {name}Service.delete{Name}({name}Id);
+    baseResponse(res, data);
+});
+```
+
+---
+
+## ✅ Service Implementation
+
+**File:** `src/services/{name}.service.ts`
+
+Services should:
+
+- Implement business logic
+- Extend BaseService for error handling
+- Use executeOperation for consistent error handling
+- Return standardized BaseReturn objects
+
+```ts
+import { {Name} } from '@prisma/client';
+import { BaseReturn, returnSuccess, returnPaginated } from '../core/responses/base-return';
+import { transform{Name} } from '../transformers/{name}.transformer';
+import { paginatedTransform } from '../transformers/paginated.transformer';
+import { {Name}Repository, {name}Repository } from '../core/repositories/{name}.repository';
+import { BaseService } from './base.service';
+import { BaseException } from '../exceptions';
+import { ErrorCode } from '../shared/enums/error-code.enum';
+
+export class {Name}Service extends BaseService {
+    private repository: {Name}Repository;
+
+    constructor(repository: {Name}Repository = {name}Repository) {
+        super();
+        this.repository = repository;
+    }
+
+    async create{Name}(data: any): Promise<BaseReturn<any>> {
+        return this.executeOperation(async () => {
+            // Validate data if needed
+            
+            const {name} = await this.repository.create(data);
+            return returnSuccess(transform{Name}({name}), '{Name} created successfully', 201);
+        }, 'Failed to create {name}');
+    }
+
+    async get{Name}ById(id: number): Promise<BaseReturn<any>> {
+        return this.executeOperation(async () => {
+            const {name} = await this.repository.findOrFail(id);
+            return returnSuccess(transform{Name}({name}), '{Name} fetched successfully');
+        }, 'Failed to fetch {name}');
+    }
+
+    async get{Name}sWithPagination(params: any): Promise<BaseReturn<any>> {
+        return this.executeOperation(async () => {
+            const page = parseInt(params.page as string) || 1;
+            const limit = parseInt(params.limit as string) || 10;
+
+            const where = await this.repository.applyFilters(params);
+            const results = await this.repository.paginate({
+                page,
+                limit,
+                where,
+                orderBy: params?.orderBy || { id: 'desc' }
+            });
+
+            return returnPaginated(
+                paginatedTransform(results, transform{Name}), 
+                '{Name}s retrieved successfully'
+            );
+        }, 'Failed to retrieve {name}s');
+    }
+
+    async update{Name}(id: number, data: any): Promise<BaseReturn<any>> {
+        return this.executeOperation(async () => {
+            // Check if entity exists
+            await this.repository.findOrFail(id);
+            
+            // Validate update data if needed
+            
+            const {name} = await this.repository.update({ id }, data);
+            return returnSuccess(transform{Name}({name}), '{Name} updated successfully');
+        }, 'Failed to update {name}');
+    }
+
+    async delete{Name}(id: number): Promise<BaseReturn<any>> {
+        return this.executeOperation(async () => {
+            // Check if entity exists
+            await this.repository.findOrFail(id);
+            
+            await this.repository.deleteById(id);
+            return returnSuccess(null, '{Name} deleted successfully');
+        }, 'Failed to delete {name}');
+    }
+}
+
+export const {name}Service = new {Name}Service();
+```
+
+---
+
+## ✅ BaseService Implementation
+
+**File:** `src/services/base.service.ts`
+
+```ts
+import { BaseReturn, returnError } from '../core/responses/base-return';
+import { BaseException } from '../exceptions';
+import { ErrorCode } from '../shared/enums/error-code.enum';
+import logger from '../utils/logger';
+
+/**
+ * Base service class with common error handling functionality
+ */
+export abstract class BaseService {
+    /**
+     * Execute a service operation with standardized error handling
+     * @param operation The async operation to execute
+     * @param errorMessage The fallback error message if an unexpected error occurs
+     */
+    protected async executeOperation<T>(
+        operation: () => Promise<BaseReturn<any>>,
+        errorMessage: string = 'Operation failed'
+    ): Promise<BaseReturn<any>> {
+        try {
+            const result = await operation();
+            return result;
+        } catch (error: any) {
+            return this.handleServiceError(error, errorMessage);
+        }
+    }
+
+    /**
+     * Handle service errors in a standardized way
+     * @param error The error to handle
+     * @param fallbackMessage A fallback message for unexpected errors
+     */
+    protected handleServiceError(error: any, fallbackMessage: string): BaseReturn<null> {
+        // If it's already a BaseException, use its properties
+        if (error instanceof BaseException) {
+            return returnError(
+                error.message,
+                error.statusCode,
+                error.code,
+                error.details
+            );
+        }
+
+        // Log unexpected errors
+        logger.error('Service error:', error);
+        
+        // Return a generic error response for unexpected errors
+        return returnError(
+            fallbackMessage,
+            500,
+            ErrorCode.INTERNAL_SERVER_ERROR
+        );
+    }
+}
+```
+
+---
+
+## ✅ Repository Implementation
+
+**File:** `src/core/repositories/{name}.repository.ts`
+
+Repositories should:
+
+- Extend BaseRepository for common CRUD operations
+- Implement entity-specific filtering logic
+- Handle database operations
+
+```ts
+import { {Name}, Prisma } from '@prisma/client';
+import { prisma } from '../../infrastructure/config/db';
+import { BaseRepository } from './base.repository';
+
+interface FilterParams {
+    id?: number | string;
+    search?: string;
+    // Add entity-specific filter params here
+}
+
+export class {Name}Repository extends BaseRepository<
+    {Name},
+    Prisma.{Name}CreateInput,
+    Prisma.{Name}UpdateInput,
+    Prisma.{Name}WhereUniqueInput
+> {
+    constructor() {
+        super(prisma, '{name}');
+    }
+
+    async applyFilters(params: FilterParams): Promise<Prisma.{Name}WhereInput> {
+        const filters: Prisma.{Name}WhereInput = {};
+        
+        if (params.id) {
+            const id = typeof params.id === 'string' ? parseInt(params.id) : params.id;
+            filters.id = id;
+        }
+        
+        if (params.search) {
+            filters.OR = [
+                // Add search fields based on entity
+                // Example: { name: { contains: params.search } }
+            ];
+        }
+
+        return filters;
+    }
+}
+
+export const {name}Repository = new {Name}Repository();
+```
+
+---
+
+## ✅ Route Implementation
+
+**File:** `src/routes/{name}.route.ts`
+
+Routes should:
+
+- Use Express Router
+- Follow RESTful conventions
+- Apply necessary middlewares
+- Map HTTP methods to controller functions
+
+```ts
+import { Router } from 'express';
+import { get{Name}s, get{Name}ById, create{Name}, update{Name}, delete{Name} } from '../controllers/{name}.controller';
+import { authenticate } from '../middlewares/auth.middleware';
+import { validate{Name}Creation, validate{Name}Update } from '../validation/{name}.validation';
+
+const router = Router();
+
+// Apply authentication middleware
+router.use(authenticate);
+
+// CRUD routes
+router.get('/', get{Name}s);
+router.get('/:id', get{Name}ById);
+router.post('/', validate{Name}Creation, create{Name});
+router.put('/:id', validate{Name}Update, update{Name});
+router.delete('/:id', delete{Name});
+
+export default router;
+```
+
+---
+
+## ✅ Transformer Implementation
+
+**File:** `src/transformers/{name}.transformer.ts`
+
+```ts
+import { {Name} } from '@prisma/client';
+import { PaginatedResult } from '../core/types/pagination';
+
+/**
+ * Transform a {Name} entity to its API representation
+ */
+export const transform{Name} = ({name}: {Name}) => {
+    return {
+        id: {name}.id,
+        // Add other fields from your entity
+        // ...
+        createdAt: {name}.createdAt,
+        updatedAt: {name}.updatedAt,
+    };
+};
+```
+
+---
+
+## ✅ Pagination Implementation
+
+**File:** `src/transformers/paginated.transformer.ts`
+
+```ts
+import { PaginatedResult } from '../core/types/pagination';
+
+/**
+ * Transform a paginated result by applying a transformer to each item
+ */
+export const paginatedTransform = <T>(
+    result: PaginatedResult<T>, 
+    transformer: (item: T) => any
+): PaginatedResult<any> => {
+    return {
+        data: result.data.map(transformer),
+        meta: result.meta,
+    };
+};
+```
+
+---
+
+## ✅ Route Registration
+
+**File:** `src/routes/index.ts`
+
+```ts
+import { Router } from 'express';
+import userRoutes from './user.route';
+import authRoutes from './auth.route';
+import orderRoutes from './order.route';
+// Import your new routes here
+import {name}Routes from './{name}.route';
+
+const router = Router();
+
+// API v1 routes
+router.use('/api/v1/users', userRoutes);
+router.use('/api/v1/auth', authRoutes);
+router.use('/api/v1/orders', orderRoutes);
+// Register your new routes here
+router.use('/api/v1/{name}s', {name}Routes);
+
+export default router;
+```
+
+---
+
+## ✅ API Response Format
+
+### Success Response
+
+```json
+{
+  "success": true,
+  "message": "Resource operation successful",
+  "data": {
+    "id": 1,
+    "name": "Example",
+    "createdAt": "2023-01-01T00:00:00.000Z"
+  }
+}
+```
+
+### Success Response (List with Pagination)
+
+```json
+{
+  "success": true,
+  "message": "Resources retrieved successfully",
+  "data": [
+    { "id": 1, "name": "Example 1" },
+    { "id": 2, "name": "Example 2" }
+  ],
+  "meta": {
+    "total": 50,
+    "page": 1,
+    "limit": 10,
+    "totalPages": 5,
+    "hasNextPage": true,
+    "hasPreviousPage": false
+  }
+}
+```
+
+### Error Response
+
+```json
+{
+  "success": false,
+  "message": "Error occurred",
+  "error": {
+    "code": "ERROR_CODE",
+    "details": [
+      {
+        "field": "name",
+        "message": "Name is required"
+      }
+    ]
+  }
+}
+```
+
+---
+
+## ✅ Table Creation (Schema + Migration)
+
+### 1. Update Prisma Schema
+
+**File:** `prisma/schema.prisma`
+
+```prisma
+model {Name} {
+  id          Int       @id @default(autoincrement())
+  // Add your fields here
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("{name}s")
+}
+```
+
+### 2. Create and Apply Migration
+
+```bash
+npx prisma migrate dev --name add_{name}s_table
+npx prisma generate
+```
+
+---
+
+## 📌 Best Practices
+
+- Use PascalCase for model names (e.g., `User`)
+- Use camelCase for variables and functions (e.g., `getUsers`)
+- Use kebab-case for file names (e.g., `user-profile.service.ts`)
+- All controllers must use `asyncHandler` for error handling
+- All services must extend `BaseService` for error handling
+- Always transform data before sending to client
+- Always validate input data before processing
+- Use appropriate HTTP status codes
+- Use clear, descriptive error messages
+- Follow RESTful URL conventions
+- Include API versioning in URLs
+- Implement proper pagination for list endpoints
+- Always use repository pattern for database operations
+
+- All repositories should extend BaseRepository and properly handle database exceptions
+- Repositories should provide specific search methods for entity-specific filtering

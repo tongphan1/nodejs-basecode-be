@@ -1,0 +1,54 @@
+services:
+  # app:
+  #   build:
+  #     context: .
+  #     # dockerfile: Dockerfile
+  #     target: builder
+  #   working_dir: /app
+  #   volumes:
+  #     - .:/app
+  #     - /app/node_modules
+  #   ports:
+  #     - "3000:3000"
+  #   command: npm run dev
+  #   depends_on:
+  #     - db
+  #     - redis
+  #   environment:
+  #     - NODE_ENV=development
+  #     - REDIS_HOST=redis
+  #     - REDIS_PORT=6379
+  #     - DATABASE_URL=mysql://root:root@db:3306/mydb
+
+  redis:
+    image: redis:alpine
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+  
+  db:
+    image: mysql:8.0
+    ports:
+      - '3306:3306'
+    environment:
+      - MYSQL_ROOT_PASSWORD=root
+      - MYSQL_DATABASE=mydb
+    volumes:
+      - mysql-data:/var/lib/mysql
+
+  # email-workers:
+  #   build: .
+  #   command: node dist/workers/runners/email-worker.js
+  #   environment:
+  #     - REDIS_URL=redis://redis:6379
+  #     - NODE_ENV=production
+  #   depends_on:
+  #     - redis
+  #   deploy:
+  #     replicas: 2
+
+volumes:
+  redis-data:
+  mysql-data:
