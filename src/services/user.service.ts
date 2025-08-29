@@ -29,7 +29,6 @@ export class UserService extends BaseService {
     async createUser(data: { email: string; password: string; name?: string }): Promise<BaseReturn<any>> {
         return this.executeOperation(async () => {
             const existingUser = await this.repository.findUnique({ email: data.email });
-
             if (existingUser) {
                 throw new BaseException({
                     message: 'Email already exists',

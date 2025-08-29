@@ -2,8 +2,6 @@
 import { Job } from 'bullmq';
 import { SendEmailPayload, JobNames } from '../../../infrastructure/jobs/job.types';
 import nodemailer from 'nodemailer';
-import { container } from 'tsyringe';
-import { OrderService } from '../../../services/order.service';
 
 /**
  * Email job handler - contains the actual logic for processing email jobs
@@ -29,11 +27,6 @@ export const processEmail = async (job: Job<SendEmailPayload>): Promise<any> => 
 
         // Process attachments if any
         if (attachments?.length) {
-
-            // get order by id
-            const orderService = container.resolve(OrderService);
-            const order = await orderService.getOrderById(1);
-
             // Simulate attachment processing
             const transporter = nodemailer.createTransport({
                 service: 'gmail',

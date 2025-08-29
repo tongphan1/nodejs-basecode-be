@@ -24,10 +24,7 @@ export const processCancelOrder = async (job: Job<CancelOrderPayload>): Promise<
 
         // 1. Find the order in the database
         const order = await prisma.order.findUnique({
-            where: { id: orderId },
-            include: {
-                items: true
-            }
+            where: { id: Number(orderId) }
         });
 
         if (!order) {
@@ -44,12 +41,9 @@ export const processCancelOrder = async (job: Job<CancelOrderPayload>): Promise<
 
         // 3. Update order status to CANCELLED in database
         const updatedOrder = await prisma.order.update({
-            where: { id: orderId },
+            where: { id: Number(orderId) },
             data: {
-                status: 'CANCELLED',
-                cancellationReason: reason || 'No reason provided',
-                cancelledBy: userId,
-                cancelledAt: new Date()
+                status: 'CANCELLED'
             }
         });
 
@@ -66,10 +60,10 @@ export const processCancelOrder = async (job: Job<CancelOrderPayload>): Promise<
 
             // Update order with refund information
             await prisma.order.update({
-                where: { id: orderId },
+                where: { id: Number(orderId) },
                 data: {
-                    refundStatus: 'REFUNDED',
-                    refundedAt: new Date()
+                    status: 'REFUNDED'
+                    // refundedAt: new Date()
                 }
             });
         }
@@ -78,20 +72,6 @@ export const processCancelOrder = async (job: Job<CancelOrderPayload>): Promise<
         await job.updateProgress(80);
 
         // 5. Return inventory items to stock (if applicable)
-        if (order.items && order.items.length > 0) {
-            // Example: Update inventory
-            // for (const item of order.items) {
-            //   await prisma.product.update({
-            //     where: { id: item.productId },
-            //     data: {
-            //       stockQuantity: {
-            //         increment: item.quantity
-            //       }
-            //     }
-            //   });
-            // }
-            logger.info(`[${JobNames.CANCEL_ORDER}] Returned ${order.items.length} items to inventory`);
-        }
 
         // Update progress
         await job.updateProgress(100);

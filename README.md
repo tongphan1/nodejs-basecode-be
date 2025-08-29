@@ -112,4 +112,4 @@ See docker-compose.yml for worker configuration.
 
 ## 🤝 Contributing
 
-Please follow our [Development Rules](./DEVELOPMENT_RULES.md) when contributing to this project.
+Please follow our [Development Rules](./.cursor/rules/deployment-guide.mdc) when contributing to this project.

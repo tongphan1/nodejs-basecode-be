@@ -1,4 +1,3 @@
-// src/workers/processors/order/cancel-order.processor.ts
 import { JobProcessorConfig, CancelOrderPayload, JobNames } from '../../../infrastructure/jobs/job.types';
 import { processCancelOrder } from './cancel-order.handler';
 
